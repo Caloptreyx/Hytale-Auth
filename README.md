@@ -6,9 +6,11 @@ the game files, and once for the server itself so players can join. Both are dev
 printed in the console. This extension does two things:
 
 - **Automatic login (0-click):** with a Hytale account linked in the panel, every start of a
-  Hytale server is signed in by the panel. Nobody types `/auth login device`.
-- **Console helper:** whatever still needs a console login (the downloader's one-time login, or a
-  server without a linked account) becomes a card with a button above the console.
+  Hytale server is signed in by the panel, and on the Caloptreyx image the game files download
+  with that account too. Nobody types `/auth login device` or logs in to the downloader.
+- **Console helper:** whatever still needs a console login (the downloader's one-time login on
+  other images, or a server without a linked account) becomes a card with a button above the
+  console.
 
 Package name: `dev.caloptreyx.hytaleauth` · Requires panel `>=1.2.10`
 
@@ -99,17 +101,27 @@ hooks into that configuration (`RemoteApiServer`): when Wings reports the server
 creates a game session for the account's profile (`/game-session/new`) and adds
 `HYTALE_SERVER_SESSION_TOKEN` and `HYTALE_SERVER_IDENTITY_TOKEN` to the container's environment.
 `HytaleServer.jar` reads them by itself and starts in `EXTERNAL_SESSION` mode, refreshing the
-session every hour while it runs. No egg or image change is needed; the tokens are never part of
-the start command, which the console echoes.
+session every hour while it runs. No egg or image change is needed for the login; the tokens are
+never part of the start command, which the console echoes.
+
+**Game files.** The guide lets the same tokens access the game assets, which is where the Hytale
+downloader fetches the server from. At the same start the panel resolves the current build of the
+server's patchline (`HYTALE_PATCHLINE`, `release` by default) and adds `HYTALE_DOWNLOAD_URL` (a
+presigned link to the build's zip, valid for 6 hours, with no account credential in it),
+`HYTALE_DOWNLOAD_VERSION`, `HYTALE_DOWNLOAD_SHA256` and `HYTALE_DOWNLOAD_PATCHLINE`. The
+Caloptreyx image (`ghcr.io/caloptreyx/games:hytale`) downloads that zip, checks its SHA-256 and
+skips the downloader, so a new server needs no downloader login; with `AUTO_UPDATE=1` it updates
+the same way whenever the version changes. Other images ignore the variables. If resolving the
+build fails (5 second limit), the server starts without them and the downloader runs as before.
 
 The same configuration is built when the panel syncs a server to Wings (after schedule or
-startup changes) and when Wings boots. Those get the tokens the running container already has,
-so a sync does not flag the server for a restart and no session is created that no server uses.
-Wings also reports `starting` for as long as the server boots (and while the downloader waits for
-its login), so the session a start handed out is handed out again while it has more than 30
-minutes left and the account and profile are unchanged (the panel keeps a SHA-256 digest of it to
-recognise it). A quick restart reuses it too. The panel never ends sessions itself, since a
-running server may hold them; unused ones expire within the hour.
+startup changes) and when Wings boots. Those get the tokens and download link the running
+container already has, so a sync does not flag the server for a restart and no session is created
+that no server uses. Wings also reports `starting` for as long as the server boots (and while it
+downloads), so the session a start handed out, and its download link, are handed out again while
+the session has more than 30 minutes left and the account and profile are unchanged (the panel
+keeps a SHA-256 digest of it to recognise it). A quick restart reuses them too. The panel never
+ends sessions itself, since a running server may hold them; unused ones expire within the hour.
 
 If anything fails (Hytale unreachable, the login expired, the session limit reached), the server
 starts anyway, without tokens. The error is shown on the console card, the server's settings card
@@ -128,7 +140,8 @@ Tokens and device codes are never sent to the browser and never logged. The only
 the panel are a server's game session tokens, in that server's container environment. Like any
 environment variable they are readable by code running in the server (plugins); they belong to
 that one server, expire after an hour unless the server refreshes them, and are replaced at every
-start. The account's refresh token never reaches a server.
+start. The download link in the same environment opens only that build's zip and expires after
+6 hours. The account's access and refresh tokens never reach a server.
 
 Every OAuth refresh returns a new refresh token and invalidates the old one, so refreshes of one
 account never overlap: one at a time per account inside the panel, and a row lock
@@ -145,10 +158,12 @@ minutes before they expire.
   account that was not used for 7 days (hourly background task `hytale-auth-keepalive`), so this
   only happens when the panel itself is down that long, or the login is revoked. The account is
   then marked **Needs linking again** and servers fall back to the host account or the console.
-- **Downloader.** The panel's login cannot download the game files. The Hytale downloader uses a
-  different OAuth client (scope `auth:downloader`) and its credentials file is undocumented, so the
-  console helper stays for the downloader's one-time login on a server's first start; afterwards
-  the downloader renews its own credentials (`.hytale-downloader-credentials.json`).
+- **Downloader.** Only the Caloptreyx image uses the panel's download link. On other images, or
+  when the panel has no usable account for the server, the Hytale downloader runs and needs its
+  own one-time login (it uses a different OAuth client, `hytale-downloader` with scope
+  `auth:downloader`, which the `hytale-server` client cannot request); the console helper shows
+  it, and afterwards the downloader renews its own credentials
+  (`.hytale-downloader-credentials.json`).
 
 ### Settings and permissions
 

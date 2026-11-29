@@ -1,6 +1,7 @@
 //! Hytale's OAuth and session services, as documented in the Server Provider Authentication
 //! Guide: the device code flow of the `hytale-server` client, token refreshes (both tokens
-//! rotate on every refresh), the account's game profiles and game sessions.
+//! rotate on every refresh), the account's game profiles and game sessions, and the game assets
+//! the guide lets the same tokens access (the server builds the Hytale downloader fetches).
 //!
 //! Tokens are [`Secret`]s: their `Debug` output is redacted and they are never serialized, so
 //! they cannot end up in logs or API responses by accident.
@@ -14,6 +15,7 @@ const DEVICE_AUTH_URL: &str = "https://oauth.accounts.hytale.com/oauth2/device/a
 const TOKEN_URL: &str = "https://oauth.accounts.hytale.com/oauth2/token";
 const PROFILES_URL: &str = "https://account-data.hytale.com/my-account/get-profiles";
 const NEW_SESSION_URL: &str = "https://sessions.hytale.com/game-session/new";
+const GAME_ASSETS_URL: &str = "https://account-data.hytale.com/game-assets/";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -375,6 +377,125 @@ pub async fn new_game_session(
     parse_game_session(status, &body)
 }
 
+/// The current build of a patchline, as the Hytale downloader reads it
+/// (`game-assets/version/<patchline>.json`).
+#[derive(Debug, Deserialize)]
+pub struct GameVersion {
+    pub version: String,
+    pub download_url: String,
+    pub sha256: String,
+}
+
+/// A build a server can fetch without any login: a presigned link to its zip (valid for hours,
+/// no account credential in it) with its version and SHA-256 checksum.
+#[derive(Debug)]
+pub struct GameDownload {
+    pub patchline: String,
+    pub version: String,
+    pub sha256: String,
+    pub url: Secret,
+}
+
+#[derive(Deserialize)]
+struct SignedUrl {
+    url: String,
+}
+
+/// Text that is safe in a URL path, a file and a shell `echo`.
+fn plain(text: &str, extra: &[u8]) -> bool {
+    !text.is_empty()
+        && text.len() <= 128
+        && text.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b'+')
+                || extra.contains(&b)
+        })
+}
+
+/// Patchline names as the egg's `HYTALE_PATCHLINE` holds them (`release`, `pre-release`).
+pub fn valid_patchline(patchline: &str) -> bool {
+    plain(patchline, &[]) && !patchline.starts_with('.')
+}
+
+/// `game-assets/<path>` answers with a presigned link to the file.
+pub fn parse_signed_url(status: u16, body: &str) -> Result<String, HytaleError> {
+    if !(200..300).contains(&status) {
+        return Err(service_error(status, body));
+    }
+    let signed: SignedUrl = serde_json::from_str(body)
+        .map_err(|err| HytaleError::Unavailable(format!("unexpected game asset answer: {err}")))?;
+    if !signed.url.starts_with("https://") {
+        return Err(HytaleError::Unavailable(
+            "the game asset link is not https".into(),
+        ));
+    }
+    Ok(signed.url)
+}
+
+pub fn parse_game_version(status: u16, body: &str) -> Result<GameVersion, HytaleError> {
+    if !(200..300).contains(&status) {
+        return Err(HytaleError::Unavailable(format!(
+            "the version manifest answered with HTTP {status}"
+        )));
+    }
+    let mut build: GameVersion = serde_json::from_str(body)
+        .map_err(|err| HytaleError::Unavailable(format!("unexpected version manifest: {err}")))?;
+    build.sha256.make_ascii_lowercase();
+    let path_ok = plain(&build.download_url, b"/")
+        && !build.download_url.starts_with('/')
+        && !build
+            .download_url
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'));
+    let sha_ok = build.sha256.len() == 64 && build.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+    if !plain(&build.version, &[]) || !path_ok || !sha_ok {
+        return Err(HytaleError::Unavailable(
+            "the version manifest has an unexpected version, path or checksum".into(),
+        ));
+    }
+    Ok(build)
+}
+
+async fn signed_asset(
+    client: &reqwest::Client,
+    access: &Secret,
+    path: &str,
+) -> Result<String, HytaleError> {
+    let response = client
+        .get(format!("{GAME_ASSETS_URL}{path}"))
+        .timeout(TIMEOUT)
+        .bearer_auth(access.expose())
+        .send()
+        .await
+        .map_err(unavailable)?;
+    let (status, body) = read(response).await?;
+    parse_signed_url(status, &body)
+}
+
+/// The current build of `patchline`, resolved the way the Hytale downloader does it.
+pub async fn game_download(
+    client: &reqwest::Client,
+    access: &Secret,
+    patchline: &str,
+) -> Result<GameDownload, HytaleError> {
+    let manifest = signed_asset(client, access, &format!("version/{patchline}.json")).await?;
+    let response = client
+        .get(manifest)
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .map_err(unavailable)?;
+    let (status, body) = read(response).await?;
+    let build = parse_game_version(status, &body)?;
+    let url = signed_asset(client, access, &build.download_url).await?;
+    Ok(GameDownload {
+        patchline: patchline.to_string(),
+        version: build.version,
+        sha256: build.sha256,
+        url: Secret::new(url),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +625,51 @@ mod tests {
             "unavailable"
         );
         assert!(parse_game_session(200, r#"{"sessionToken":"","identityToken":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn game_asset_answers_are_checked_before_a_server_gets_them() {
+        // recorded shapes (2026-11-29), links shortened
+        assert_eq!(
+            parse_signed_url(200, r#"{"url":"https://ht-game-assets-release.example.r2.cloudflarestorage.com/version/release.json?X-Amz-Expires=21600"}"#).unwrap(),
+            "https://ht-game-assets-release.example.r2.cloudflarestorage.com/version/release.json?X-Amz-Expires=21600"
+        );
+        assert!(parse_signed_url(200, r#"{"url":"http://plain.example/x"}"#).is_err());
+        assert_eq!(
+            parse_signed_url(401, "invalid token").unwrap_err().code(),
+            "relink"
+        );
+
+        let build = parse_game_version(
+            200,
+            r#"{"version":"0.8.0-pre.7","download_url":"builds/pre-release/0.8.0-pre.7-fb58ac4ffbfe.zip",
+                "sha256":"9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"}"#,
+        )
+        .unwrap();
+        assert_eq!(build.version, "0.8.0-pre.7");
+        assert_eq!(
+            build.sha256,
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        );
+        let manifest = |version: &str, path: &str, sha: &str| {
+            format!(r#"{{"version":"{version}","download_url":"{path}","sha256":"{sha}"}}"#)
+        };
+        let sha = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        assert!(
+            parse_game_version(200, &manifest("0.7.7", "builds/release/0.7.7.zip", sha)).is_ok()
+        );
+        assert!(parse_game_version(200, &manifest("0.7.7", "builds/../secret.zip", sha)).is_err());
+        assert!(parse_game_version(200, &manifest("0.7.7", "/builds/x.zip", sha)).is_err());
+        assert!(parse_game_version(200, &manifest("0.7.7", "builds/x.zip", "abc")).is_err());
+        assert!(
+            parse_game_version(200, &manifest("0.7.7; rm -rf /", "builds/x.zip", sha)).is_err()
+        );
+        assert!(parse_game_version(403, "").is_err());
+
+        assert!(valid_patchline("release"));
+        assert!(valid_patchline("pre-release"));
+        assert!(!valid_patchline("../release"));
+        assert!(!valid_patchline(""));
+        assert!(!valid_patchline("release?x=1"));
     }
 }

@@ -14,6 +14,10 @@
   Wings starts the server and passes it as `HYTALE_SERVER_SESSION_TOKEN` and
   `HYTALE_SERVER_IDENTITY_TOKEN`; no egg or image change. Linking runs Hytale's device code flow in
   the panel, with profile choice, unlinking and linking again.
+- Game files without a downloader login: at the same start the panel resolves the current build of
+  the server's patchline with the linked account and passes a presigned link to its zip, its
+  version and SHA-256 as `HYTALE_DOWNLOAD_*`. The Caloptreyx Hytale image downloads and checks it
+  instead of running the downloader; other images ignore it.
 - Refresh and access tokens are stored encrypted with the panel's key, never sent to the browser or
   logged, and rotated one refresh at a time per account (row lock across panel instances). Idle
   logins are renewed weekly so they do not expire after 30 days.
