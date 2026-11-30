@@ -48,9 +48,7 @@ pub fn register() {
     Server::register_delete_handler(ListenerPriority::Normal, |server, _options, state, _tx| {
         Box::pin(async move {
             // never fails the deletion
-            match servers::take_session(&state.database, server.uuid, chrono::Duration::zero())
-                .await
-            {
+            match servers::take_session(&state.database, server.uuid, None).await {
                 Ok(Some(session)) => end_later(state, server.uuid, session.token),
                 Ok(None) => {}
                 Err(err) => tracing::warn!(
@@ -82,9 +80,7 @@ async fn sweep_server(state: &State, uuid: Uuid) -> Result<(), anyhow::Error> {
     if inject::power_state(state, &server).await? != "offline" {
         return Ok(());
     }
-    let Some(session) =
-        servers::take_session(&state.database, uuid, chrono::Duration::zero()).await?
-    else {
+    let Some(session) = servers::take_session(&state.database, uuid, None).await? else {
         return Ok(());
     };
     // A start that began since may already have handed this session out again: then it goes back.

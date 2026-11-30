@@ -54,9 +54,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// A session handed out at a start is handed out again while it has this much left: the server
 /// refreshes it 5 minutes before it expires, so until then it is exactly as minted.
 const REUSE_MARGIN: chrono::Duration = chrono::Duration::minutes(30);
-/// A session minted this recently is not ended by a start that mints another: that only happens
-/// when Wings fetches the start's configuration twice at once, and the server may boot with it.
-const END_AFTER: chrono::Duration = chrono::Duration::minutes(2);
 
 /// What the server gets: the session and identity token, and the build to download, if any.
 #[derive(Default)]
@@ -184,14 +181,21 @@ async fn decide(state: &State, server: &Server) -> Result<Plan, anyhow::Error> {
         .profile
         .clone()
         .ok_or_else(|| anyhow::anyhow!("the account has no game profile"))?;
-    let reused = match &wings.plan.tokens {
-        Some((session, _)) => {
+    // the session the container had: its previous run's, or this start's when Wings fetches the
+    // configuration again during the boot
+    let container_digest = wings
+        .plan
+        .tokens
+        .as_ref()
+        .map(|(session, _)| token_digest(session.expose()));
+    let reused = match &container_digest {
+        Some(digest) => {
             servers::reusable(
                 db,
                 server.uuid,
                 account.id,
                 &profile.username,
-                &token_digest(session.expose()),
+                digest,
                 REUSE_MARGIN,
             )
             .await?
@@ -201,8 +205,13 @@ async fn decide(state: &State, server: &Server) -> Result<Plan, anyhow::Error> {
     let tokens = if reused {
         wings.plan.tokens
     } else {
-        if let Some(previous) = servers::take_session(db, server.uuid, END_AFTER).await? {
-            sessions::end_later(state, server.uuid, previous.token);
+        // The previous run is over: end its session. Only that one, not one minted for this start
+        // by a configuration fetch running at the same time.
+        if let Some(digest) = &container_digest
+            && let Some(stored) =
+                servers::take_session(db, server.uuid, Some(digest.as_str())).await?
+        {
+            sessions::end_later(state, server.uuid, stored.token);
         }
         match mint(state, account.id, profile.uuid).await {
             Ok(session) => {

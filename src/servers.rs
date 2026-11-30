@@ -126,12 +126,12 @@ pub struct StoredSession {
     pub digest: Option<String>,
 }
 
-/// Takes the server's minted session out of the table, so no start hands it out again, when it
-/// was minted more than `older_than` ago. The caller ends it (or puts it back).
+/// Takes the server's minted session out of the table, so no start hands it out again; with a
+/// `digest`, only when it is that session. The caller ends it (or puts it back).
 pub async fn take_session(
     db: &Database,
     server: Uuid,
-    older_than: chrono::Duration,
+    digest: Option<&str>,
 ) -> Result<Option<StoredSession>, sqlx::Error> {
     let row = sqlx::query(
         "UPDATE dev_caloptreyx_hytaleauth_servers AS s
@@ -140,14 +140,14 @@ pub async fn take_session(
              SELECT server_uuid, session_token, session_digest
              FROM dev_caloptreyx_hytaleauth_servers
              WHERE server_uuid = $1 AND session_token IS NOT NULL
-                 AND minted < now() - make_interval(secs => $2)
+                 AND ($2::VARCHAR IS NULL OR session_digest = $2)
              FOR UPDATE
          ) AS old
          WHERE s.server_uuid = old.server_uuid
          RETURNING old.session_token, old.session_digest",
     )
     .bind(server)
-    .bind(older_than.num_seconds() as f64)
+    .bind(digest)
     .fetch_optional(db.write())
     .await?;
     row.map(|row| {
