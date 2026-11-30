@@ -1,0 +1,63 @@
+name: Hytale
+author: thexylo@pm.me
+description: >-
+  Set out on an adventure built for both creation and play. Hytale blends the freedom of a sandbox
+  with the momentum of an RPG: explore a procedurally generated world full of dungeons, secrets,
+  and a variety of creatures, then shape it block by block.
+features:
+  - hytale
+docker_images:
+  Hytale: ghcr.io/caloptreyx/hytale-auth:latest
+file_denylist: []
+startup_commands:
+  Default: >-
+    java -Xms128M -Xmx{{SERVER_MEMORY}}M -XX:AOTCache=Server/HytaleServer.aot
+    -jar Server/HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:{{SERVER_PORT}}
+force_outgoing_ip: false
+separate_port: false
+config:
+  files: {}
+  startup:
+    done:
+      - Hytale Server Booted!
+    strip_ansi: false
+  stop:
+    type: command
+    value: stop
+scripts:
+  installation:
+    container: alpine:3.20
+    entrypoint: ash
+    content: |
+      # Server is automatically installed/updated in the entrypoint
+variables:
+  - name: Run Downloader
+    description: Download the latest version of the patchline before starting the server
+    order: 1
+    env_variable: RUN_DOWNLOADER
+    default_value: "1"
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - boolean
+  - name: Automatic Authentication
+    description: Disable this and authenticate your server yourself if you need your server to be discoverable
+    order: 2
+    env_variable: AUTO_AUTH
+    default_value: "1"
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - boolean
+  - name: Patchline / Branch
+    description: Patchline used by the downloader if "Run Downloader" is on
+    order: 3
+    env_variable: BRANCH
+    default_value: release
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - in:release,pre-release

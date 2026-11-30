@@ -1,2 +1,0 @@
-DROP TABLE IF EXISTS dev_caloptreyx_hytaleauth_cache_builds;
-DROP TABLE IF EXISTS dev_caloptreyx_hytaleauth_cache_servers;
