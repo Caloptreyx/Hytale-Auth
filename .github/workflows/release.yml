@@ -1,5 +1,5 @@
-# Attaches a real `panel-rs extensions export` of the release tag to the release as <id>.c7s.zip.
-# The steps live in Caloptreyx/.github (.github/workflows/extension-release.yml).
+# Attaches a real `panel-rs extensions export` of the release tag to the release as <id>.c7s.zip,
+# along with the bundled Hytale eggs (egg-hytale.yml and hytale-egg.json).
 # Rebuild an existing release with "Run workflow" and its tag.
 name: Release
 
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to export and upload to, e.g. v1.2.3
+        description: Release tag to export and upload to, e.g. v0.2.0
         required: true
 
 concurrency:
@@ -24,3 +24,21 @@ jobs:
     uses: Caloptreyx/.github/.github/workflows/extension-release.yml@main
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
+
+  attach-eggs:
+    name: Attach Hytale egg files to ${{ github.event.release.tag_name || inputs.tag }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Check out ${{ env.TAG }}
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Upload egg files to release
+        run: |
+          gh release upload "${TAG}" egg/egg-hytale.yml egg/hytale-egg.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
