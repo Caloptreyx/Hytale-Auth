@@ -16,6 +16,7 @@ mod inject;
 mod rotation;
 mod routes;
 mod servers;
+mod sessions;
 mod settings;
 
 pub const PACKAGE: &str = "dev.caloptreyx.hytaleauth";
@@ -72,6 +73,7 @@ pub struct ExtensionStruct;
 impl Extension for ExtensionStruct {
     async fn initialize(&mut self, _state: State) {
         inject::register();
+        sessions::register();
     }
 
     async fn initialize_router(
@@ -119,6 +121,11 @@ impl Extension for ExtensionStruct {
         builder
             .add_task("hytale-auth-keepalive", |state| async move {
                 keepalive(&state).await
+            })
+            .await;
+        builder
+            .add_task("hytale-auth-sessions", |state| async move {
+                sessions::sweep(&state).await
             })
             .await;
         builder

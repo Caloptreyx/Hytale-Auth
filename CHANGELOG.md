@@ -21,6 +21,13 @@
 - Refresh and access tokens are stored encrypted with the panel's key, never sent to the browser or
   logged, and rotated one refresh at a time per account (row lock across panel instances). Idle
   logins are renewed weekly so they do not expire after 30 days.
+- The panel ends the game session it minted for a server (`DELETE /game-session`) once no run of
+  the server uses it: at the next start that mints a new one, when the server is deleted, and
+  within 5 minutes of the server stopping. `HytaleServer.jar` does not end it itself, and a copied
+  session token could otherwise be refreshed for as long as its holder liked. The session token is
+  kept encrypted for that, and cleared once the session is ended.
+- README: a Security section on what server owners and plugins can read of what the panel passes
+  to a server, and what that means for the host account.
 - Errors (login expired, session limit reached, Hytale unreachable) are shown on the account, the
   server's settings card and the console card; the server starts without a login and the console
   helper takes over.

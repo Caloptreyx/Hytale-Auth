@@ -120,8 +120,15 @@ container already has, so a sync does not flag the server for a restart and no s
 that no server uses. Wings also reports `starting` for as long as the server boots (and while it
 downloads), so the session a start handed out, and its download link, are handed out again while
 the session has more than 30 minutes left and the account and profile are unchanged (the panel
-keeps a SHA-256 digest of it to recognise it). A quick restart reuses them too. The panel never
-ends sessions itself, since a running server may hold them; unused ones expire within the hour.
+keeps a SHA-256 digest of it to recognise it). A quick restart reuses them too.
+
+**Ending sessions.** `HytaleServer.jar` does not end a session it got from its environment when it
+stops, and a session stays alive for as long as anyone holding its tokens refreshes it. So the
+panel ends (`DELETE /game-session`) the session it minted for a server once no run of the server
+uses it: at the next start that mints a new one, when the server is deleted, and when it finds the
+server stopped (background task `hytale-auth-sessions`, every 5 minutes). Ended with the token it
+was minted with, a session is over for every copy of its tokens, including refreshed ones. A
+running server's session is never ended.
 
 If anything fails (Hytale unreachable, the login expired, the session limit reached), the server
 starts anyway, without tokens. The error is shown on the console card, the server's settings card
@@ -135,13 +142,11 @@ and the account, and the console helper takes over.
 | Device code of a login in progress | `dev_caloptreyx_hytaleauth_links` | encrypted the same way, deleted when the login ends |
 | Selected and available game profiles, status, last error | `dev_caloptreyx_hytaleauth_accounts` | plain |
 | Automatic login switch, last start result (profile, time, error) | `dev_caloptreyx_hytaleauth_servers` | plain |
+| Session token of the session a server's start got, and its SHA-256 digest | `dev_caloptreyx_hytaleauth_servers` | token encrypted like the refresh token, kept only to end the session; both cleared when it is ended |
 
 Tokens and device codes are never sent to the browser and never logged. The only tokens that leave
-the panel are a server's game session tokens, in that server's container environment. Like any
-environment variable they are readable by code running in the server (plugins); they belong to
-that one server, expire after an hour unless the server refreshes them, and are replaced at every
-start. The download link in the same environment opens only that build's zip and expires after
-6 hours. The account's access and refresh tokens never reach a server.
+the panel are a server's game session tokens, in that server's container environment (see
+[Security](#security)). The account's access and refresh tokens never reach a server.
 
 Every OAuth refresh returns a new refresh token and invalidates the old one, so refreshes of one
 account never overlap: one at a time per account inside the panel, and a row lock
@@ -165,12 +170,48 @@ minutes before they expire.
   it, and afterwards the downloader renews its own credentials
   (`.hytale-downloader-credentials.json`).
 
+### Security
+
+What a server owner, or a subuser, can get of what the panel passes to a Hytale server. Checked on
+panel 1.2.11 with a non-admin owner and a subuser with every server permission:
+
+- **Panel and API: nothing.** The startup page and variables API, the server details, the activity
+  log, the console (API and websocket) and this extension's own API never show the session tokens
+  or the download link. They are added only to the configuration Wings fetches with its node
+  token, which users cannot reach.
+- **Server files: nothing.** `HytaleServer.jar` writes neither token, nor any credential file, to
+  the server's files (logs, config, telemetry, world) when it signs in from its environment, so
+  the file manager and backups (the same files) do not hold them either.
+- **Code running in the server: the session tokens.** `HytaleServer.jar` reads
+  `HYTALE_SERVER_SESSION_TOKEN` and `HYTALE_SERVER_IDENTITY_TOKEN` from its environment, so a plugin
+  in `mods/`, or a replaced `Server/HytaleServer.jar` (anyone with file access can upload one), can
+  read them. This is inherent to the guide's token passthrough (the `--session-token` option would
+  put them in the process list instead), and the server also holds them in memory. The Caloptreyx
+  image unsets the download variables before it starts the server and runs it as PID 1, so those
+  are not readable from the server.
+- **Startup command.** Keep custom startup commands off for the Hytale egg (the panel's default:
+  no egg configuration allows them). Variable values cannot inject shell commands: the image
+  expands them once, it does not evaluate them.
+
+What someone can do with a copied session token: run a Hytale server signed in as the account's
+game profile, and refresh the session (`/game-session/refresh` with the session token itself) to
+keep it alive past its hour, for as long as the panel does not end it. It cannot reach the account
+(profiles, game assets, new sessions: Hytale answers 403) and holds no OAuth token. It uses no
+session slot beyond the server's own: refreshing keeps the same session.
+
+So the host account signs in servers whose owners can upload plugins or files: **any such owner
+can use the host account's game session while their server runs**, and until the panel ends it
+(within 5 minutes after the server stops). If that is not acceptable, turn **Use the host account**
+off and let users link their own accounts, so each server only ever holds its owner's session.
+
 ### Settings and permissions
 
 - Admin page: **Use the host account** and **Let users link their own account** (both on by
   default). Reading needs `extensions.read`, changing and linking the host account
   `extensions.manage`.
-- Server permission `hytale-auth.manage`: turn the automatic login of a server on or off.
+- Server permission `hytale-auth.manage`: turn the automatic login of a server on or off. Owners
+  always have it, so a server owner can switch it off and sign in with `/auth login device` in the
+  console instead (the console helper does that), for example to sign in with their own account.
 - Any user may link their own account while the setting allows it; it signs in only the servers
   they own.
 

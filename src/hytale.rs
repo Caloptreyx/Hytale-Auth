@@ -1,7 +1,8 @@
 //! Hytale's OAuth and session services, as documented in the Server Provider Authentication
 //! Guide: the device code flow of the `hytale-server` client, token refreshes (both tokens
-//! rotate on every refresh), the account's game profiles and game sessions, and the game assets
-//! the guide lets the same tokens access (the server builds the Hytale downloader fetches).
+//! rotate on every refresh), the account's game profiles and game sessions (created and ended),
+//! and the game assets the guide lets the same tokens access (the server builds the Hytale
+//! downloader fetches).
 //!
 //! Tokens are [`Secret`]s: their `Debug` output is redacted and they are never serialized, so
 //! they cannot end up in logs or API responses by accident.
@@ -15,6 +16,7 @@ const DEVICE_AUTH_URL: &str = "https://oauth.accounts.hytale.com/oauth2/device/a
 const TOKEN_URL: &str = "https://oauth.accounts.hytale.com/oauth2/token";
 const PROFILES_URL: &str = "https://account-data.hytale.com/my-account/get-profiles";
 const NEW_SESSION_URL: &str = "https://sessions.hytale.com/game-session/new";
+const SESSION_URL: &str = "https://sessions.hytale.com/game-session";
 const GAME_ASSETS_URL: &str = "https://account-data.hytale.com/game-assets/";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -377,6 +379,32 @@ pub async fn new_game_session(
     parse_game_session(status, &body)
 }
 
+/// Whether a game session is over after `DELETE /game-session`: Hytale answers 204, and 401 or
+/// 403 ("invalid token") for a session that already ended or expired.
+pub fn parse_end_session(status: u16, body: &str) -> Result<(), HytaleError> {
+    match status {
+        200..=299 | 401 | 403 => Ok(()),
+        _ => Err(service_error(status, body)),
+    }
+}
+
+/// Ends a game session. Ended with the token it was minted with, it is over for every copy of its
+/// tokens, including the ones the server got from refreshing it since (checked 2026-11-30).
+pub async fn end_game_session(
+    client: &reqwest::Client,
+    session_token: &Secret,
+) -> Result<(), HytaleError> {
+    let response = client
+        .delete(SESSION_URL)
+        .timeout(TIMEOUT)
+        .bearer_auth(session_token.expose())
+        .send()
+        .await
+        .map_err(unavailable)?;
+    let (status, body) = read(response).await?;
+    parse_end_session(status, &body)
+}
+
 /// The current build of a patchline, as the Hytale downloader reads it
 /// (`game-assets/version/<patchline>.json`).
 #[derive(Debug, Deserialize)]
@@ -625,6 +653,18 @@ mod tests {
             "unavailable"
         );
         assert!(parse_game_session(200, r#"{"sessionToken":"","identityToken":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn ending_a_session_that_is_already_over_is_fine() {
+        assert_eq!(parse_end_session(204, ""), Ok(()));
+        // recorded 2026-11-30: a second DELETE, or one with an expired token
+        assert_eq!(parse_end_session(403, "invalid token\n"), Ok(()));
+        assert_eq!(parse_end_session(401, ""), Ok(()));
+        assert_eq!(
+            parse_end_session(503, "").unwrap_err().code(),
+            "unavailable"
+        );
     }
 
     #[test]

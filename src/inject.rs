@@ -14,8 +14,8 @@
 //! `starting` also lasts while the server boots (and while the downloader waits for its login), so
 //! a sync can arrive then too. The session the container got is therefore reused while it has more
 //! than [`REUSE_MARGIN`] left and is still the one of the chosen account and profile; that also
-//! covers quick restarts. Sessions are never ended by the panel: a running server might hold them,
-//! and they expire within the hour anyway.
+//! covers quick restarts. A start that mints a new session ends the previous one, which belonged
+//! to a run that is over; `sessions` ends the rest (stopped and deleted servers).
 //!
 //! The same start also gets the game files without the downloader's own login: the guide lets
 //! the account's tokens access the game assets, so the panel resolves the current build of the
@@ -28,7 +28,7 @@
 use crate::{
     accounts::{self, AccessError},
     hytale::{self, GameDownload, GameSession, HytaleError, Secret},
-    servers, settings,
+    servers, sessions, settings,
 };
 use compact_str::CompactString;
 use indexmap::IndexMap;
@@ -54,6 +54,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// A session handed out at a start is handed out again while it has this much left: the server
 /// refreshes it 5 minutes before it expires, so until then it is exactly as minted.
 const REUSE_MARGIN: chrono::Duration = chrono::Duration::minutes(30);
+/// A session minted this recently is not ended by a start that mints another: that only happens
+/// when Wings fetches the start's configuration twice at once, and the server may boot with it.
+const END_AFTER: chrono::Duration = chrono::Duration::minutes(2);
 
 /// What the server gets: the session and identity token, and the build to download, if any.
 #[derive(Default)]
@@ -198,8 +201,14 @@ async fn decide(state: &State, server: &Server) -> Result<Plan, anyhow::Error> {
     let tokens = if reused {
         wings.plan.tokens
     } else {
+        if let Some(previous) = servers::take_session(db, server.uuid, END_AFTER).await? {
+            sessions::end_later(state, server.uuid, previous.token);
+        }
         match mint(state, account.id, profile.uuid).await {
             Ok(session) => {
+                let encrypted = db
+                    .encrypt(session.session_token.expose().to_string())
+                    .await?;
                 servers::record_session(
                     db,
                     server.uuid,
@@ -207,6 +216,7 @@ async fn decide(state: &State, server: &Server) -> Result<Plan, anyhow::Error> {
                     account.id,
                     &profile.username,
                     &token_digest(session.session_token.expose()),
+                    &encrypted,
                     session.expires_at,
                 )
                 .await?;
@@ -373,6 +383,11 @@ async fn wings_view(state: &State, server: &Server) -> Result<WingsView, anyhow:
         .json()
         .await?;
     parse_wings_view(&value).ok_or_else(|| anyhow::anyhow!("Wings sent no power state"))
+}
+
+/// The server's power state on its node (`offline`, `starting`, `running`, `stopping`).
+pub async fn power_state(state: &State, server: &Server) -> Result<String, anyhow::Error> {
+    Ok(wings_view(state, server).await?.state)
 }
 
 #[cfg(test)]
