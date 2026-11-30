@@ -115,9 +115,6 @@ fn build_from_row(row: &sqlx::postgres::PgRow) -> Result<Build, sqlx::Error> {
     })
 }
 
-const BUILD_COLUMNS: &str =
-    "patchline, version, sha256, size, state, error, started, filled, verified";
-
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     /// The node has the build: hand out a link to it.
@@ -157,10 +154,10 @@ async fn build_of(
     node: Uuid,
     patchline: &str,
 ) -> Result<Option<Build>, sqlx::Error> {
-    let row = sqlx::query(&format!(
-        "SELECT {BUILD_COLUMNS} FROM dev_caloptreyx_hytaleauth_cache_builds
-         WHERE node_uuid = $1 AND patchline = $2"
-    ))
+    let row = sqlx::query(
+        "SELECT patchline, version, sha256, size, state, error, started, filled, verified
+         FROM dev_caloptreyx_hytaleauth_cache_builds WHERE node_uuid = $1 AND patchline = $2",
+    )
     .bind(node)
     .bind(patchline)
     .fetch_optional(db.read())
@@ -609,12 +606,13 @@ async fn ensure_cache_server(state: &State, template: &Template) -> Result<Uuid,
             trash: None,
             hugepages_passthrough_enabled: false,
             kvm_passthrough_enabled: false,
-            feature_limits: ApiServerFeatureLimits {
-                allocations: 0,
-                databases: 0,
-                backups: 0,
-                schedules: 0,
-            },
+            // extensions may add fields to these limits: built from JSON, they start empty
+            feature_limits: serde_json::from_value::<ApiServerFeatureLimits>(serde_json::json!({
+                "allocations": 0,
+                "databases": 0,
+                "backups": 0,
+                "schedules": 0,
+            }))?,
             variables: HashMap::new(),
         },
     )
@@ -684,10 +682,10 @@ pub async fn overview(db: &Database) -> Result<Vec<NodeCache>, sqlx::Error> {
     let mut caches = Vec::with_capacity(rows.len());
     for row in rows {
         let node_uuid: Uuid = row.try_get("node_uuid")?;
-        let builds = sqlx::query(&format!(
-            "SELECT {BUILD_COLUMNS} FROM dev_caloptreyx_hytaleauth_cache_builds
-             WHERE node_uuid = $1 ORDER BY patchline"
-        ))
+        let builds = sqlx::query(
+            "SELECT patchline, version, sha256, size, state, error, started, filled, verified
+             FROM dev_caloptreyx_hytaleauth_cache_builds WHERE node_uuid = $1 ORDER BY patchline",
+        )
         .bind(node_uuid)
         .fetch_all(db.read())
         .await?
