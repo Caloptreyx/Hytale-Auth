@@ -415,13 +415,15 @@ pub struct GameVersion {
 }
 
 /// A build a server can fetch without any login: a presigned link to its zip (valid for hours,
-/// no account credential in it) with its version and SHA-256 checksum.
-#[derive(Debug)]
+/// no account credential in it) with its version and SHA-256 checksum, and a link to the same zip
+/// in the node's build cache when the node has it (see `cache`).
+#[derive(Debug, Clone)]
 pub struct GameDownload {
     pub patchline: String,
     pub version: String,
     pub sha256: String,
     pub url: Secret,
+    pub cache: Option<Secret>,
 }
 
 #[derive(Deserialize)]
@@ -521,6 +523,7 @@ pub async fn game_download(
         version: build.version,
         sha256: build.sha256,
         url: Secret::new(url),
+        cache: None,
     })
 }
 

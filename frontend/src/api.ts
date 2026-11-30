@@ -10,6 +10,7 @@ const serverBase = (server: string) => `/api/client/servers/${server}/hytale-aut
 export interface Settings {
   host_account: boolean;
   user_accounts: boolean;
+  build_cache: boolean;
 }
 
 export interface Profile {
@@ -123,6 +124,38 @@ export async function getSettings(): Promise<Settings> {
 
 export async function updateSettings(settings: Settings): Promise<Settings> {
   return (await axiosInstance.put(`${ADMIN_BASE}/settings`, settings)).data.settings;
+}
+
+export interface CachedBuild {
+  patchline: string;
+  version: string;
+  sha256: string;
+  size: number | null;
+  state: 'filling' | 'ready' | 'failed';
+  error: string | null;
+  started: string;
+  filled: string | null;
+  verified: string | null;
+}
+
+export interface NodeCache {
+  node_uuid: string;
+  node_name: string;
+  server_uuid: string;
+  builds: CachedBuild[];
+}
+
+export interface CacheOverview {
+  enabled: boolean;
+  nodes: NodeCache[];
+}
+
+export async function getCaches(): Promise<CacheOverview> {
+  return (await axiosInstance.get(`${ADMIN_BASE}/cache`)).data;
+}
+
+export async function clearCache(node: string): Promise<void> {
+  await axiosInstance.delete(`${ADMIN_BASE}/cache/${node}`);
 }
 
 export async function getServerStatus(server: string): Promise<ServerStatus> {

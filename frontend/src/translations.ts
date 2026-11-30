@@ -125,8 +125,36 @@ const translations = defineTranslations({
       userAccounts: 'Let users link their own account',
       userAccountsDescription:
         "A user's own Hytale account signs in the servers they own, instead of the host account.",
+      buildCache: 'Cache the game files on each node',
+      buildCacheDescription:
+        'Each node keeps the current Hytale builds, so servers install a new version from their node instead of downloading it from Hytale again.',
       save: 'Save',
       saved: 'Settings saved.',
+    },
+    cache: {
+      title: 'Build cache',
+      description:
+        'The first server on a node that needs a new Hytale build downloads it as usual, and the node keeps a copy. Later servers on that node install from the copy, checked against the checksum from Hytale. The copy lives in a "Hytale build cache" server the extension adds on each node: owned by an admin, suspended, never started, out of users\' reach.',
+      off: 'The build cache is turned off: servers download from Hytale, and nodes keep the builds they have until cleared.',
+      empty: 'No node has cached a build yet. The first start of a Hytale server with a linked account fills its node.',
+      node: 'Node',
+      patchline: 'Patchline',
+      version: 'Version',
+      size: 'Size',
+      lastFill: 'Cached',
+      status: 'Status',
+      noBuilds: 'No builds',
+      checked: 'Checksum checked {time}',
+      state: {
+        ready: 'Ready',
+        filling: 'Downloading',
+        failed: 'Failed',
+      },
+      clear: 'Clear',
+      clearTitle: 'Clear the build cache of {node}?',
+      clearBody:
+        "Deletes the node's cache server and its files. Servers download from Hytale until the next start that needs a build fills the cache again.",
+      cleared: 'Build cache cleared.',
     },
     account: {
       title: 'Hytale Account',

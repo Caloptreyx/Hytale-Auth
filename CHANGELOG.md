@@ -18,6 +18,14 @@
   the server's patchline with the linked account and passes a presigned link to its zip, its
   version and SHA-256 as `HYTALE_DOWNLOAD_*`. The Caloptreyx Hytale image downloads and checks it
   instead of running the downloader; other images ignore it.
+- Per-node build cache, no setup: the first server on a node that needs a new build downloads it
+  from Hytale as before, and Wings fetches the same zip into a "Hytale build cache" server the
+  extension creates on that node (owned by an admin, suspended, never started, out of users'
+  reach). Later starts on the node get `HYTALE_CACHE_URL`, a single-use Wings link to the copy;
+  the Caloptreyx image installs from it when it matches the SHA-256 from Hytale's manifest and
+  downloads from Hytale otherwise. One build per patchline is kept, cached builds are re-hashed
+  daily, and the extension's page shows each node's cache (version, size, last fill, state) with a
+  **Clear** button. Setting **Cache the game files on each node** turns it off.
 - Refresh and access tokens are stored encrypted with the panel's key, never sent to the browser or
   logged, and rotated one refresh at a time per account (row lock across panel instances). Idle
   logins are renewed weekly so they do not expire after 30 days.

@@ -14,6 +14,8 @@ pub struct Settings {
     pub host_account: bool,
     /// Users may link their own Hytale account for the servers they own.
     pub user_accounts: bool,
+    /// Each node keeps the current Hytale builds, so servers install new versions from their node.
+    pub build_cache: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
         Self {
             host_account: true,
             user_accounts: true,
+            build_cache: true,
         }
     }
 }
@@ -33,7 +36,8 @@ impl SettingsSerializeExt for Settings {
     ) -> Result<SettingsSerializer, anyhow::Error> {
         Ok(serializer
             .write_serde_setting("host_account", &self.host_account)?
-            .write_serde_setting("user_accounts", &self.user_accounts)?)
+            .write_serde_setting("user_accounts", &self.user_accounts)?
+            .write_serde_setting("build_cache", &self.build_cache)?)
     }
 }
 
@@ -53,6 +57,9 @@ impl SettingsDeserializeExt for SettingsDataDeserializer {
             user_accounts: deserializer
                 .read_serde_setting("user_accounts")
                 .unwrap_or(defaults.user_accounts),
+            build_cache: deserializer
+                .read_serde_setting("build_cache")
+                .unwrap_or(defaults.build_cache),
         }))
     }
 }
@@ -73,8 +80,15 @@ mod tests {
     fn incomplete_updates_are_refused() {
         // the admin page sends every field; a missing one is an error, not a silent default
         assert!(serde_json::from_str::<Settings>(r#"{"host_account":false}"#).is_err());
-        let full: Settings =
-            serde_json::from_str(r#"{"host_account":false,"user_accounts":true}"#).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(r#"{"host_account":false,"user_accounts":true}"#)
+                .is_err()
+        );
+        let full: Settings = serde_json::from_str(
+            r#"{"host_account":false,"user_accounts":true,"build_cache":true}"#,
+        )
+        .unwrap();
         assert!(!full.host_account);
+        assert!(full.build_cache);
     }
 }

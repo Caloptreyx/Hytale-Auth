@@ -21,12 +21,14 @@
 //! the account's tokens access the game assets, so the panel resolves the current build of the
 //! server's patchline and passes a presigned link to its zip (no account credential in it) with
 //! its version and checksum as `HYTALE_DOWNLOAD_*`. The Caloptreyx image fetches that instead of
-//! running the downloader; other images ignore it.
+//! running the downloader; other images ignore it. When the server's node has that build in its
+//! cache (`cache`), the start also gets a link to the node's copy, which the image tries first.
 //!
 //! Whatever goes wrong here, the server still starts: without tokens, and the console helper takes
 //! over. An error from the hook would fail Wings' request and the start with it.
 use crate::{
     accounts::{self, AccessError},
+    cache,
     hytale::{self, GameDownload, GameSession, HytaleError, Secret},
     servers, sessions, settings,
 };
@@ -45,6 +47,7 @@ pub const DOWNLOAD_URL_ENV: &str = "HYTALE_DOWNLOAD_URL";
 pub const DOWNLOAD_VERSION_ENV: &str = "HYTALE_DOWNLOAD_VERSION";
 pub const DOWNLOAD_SHA256_ENV: &str = "HYTALE_DOWNLOAD_SHA256";
 pub const DOWNLOAD_PATCHLINE_ENV: &str = "HYTALE_DOWNLOAD_PATCHLINE";
+pub const CACHE_URL_ENV: &str = "HYTALE_CACHE_URL";
 
 /// Wings waits for the configuration; a slow Hytale must not hold the start up for long.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -76,6 +79,9 @@ impl Plan {
             set(DOWNLOAD_VERSION_ENV, &download.version);
             set(DOWNLOAD_SHA256_ENV, &download.sha256);
             set(DOWNLOAD_PATCHLINE_ENV, &download.patchline);
+            if let Some(cache) = &download.cache {
+                set(CACHE_URL_ENV, cache.expose());
+            }
         }
     }
 }
@@ -107,7 +113,7 @@ pub fn is_hytale(startup: &str, image: &str) -> bool {
 }
 
 async fn plan(state: &State, server: &Server) -> Plan {
-    if !is_hytale(&server.startup, &server.image) {
+    if !is_hytale(&server.startup, &server.image) || cache::is_cache_server(server) {
         return Plan::default();
     }
     match tokio::time::timeout(HOOK_TIMEOUT, decide(state, server)).await {
@@ -305,7 +311,10 @@ async fn download(
     )
     .await
     {
-        Ok(Ok(download)) => Some(download),
+        Ok(Ok(mut download)) => {
+            download.cache = cache::link(state, server, &download).await;
+            Some(download)
+        }
         Ok(Err(err)) => {
             tracing::warn!(server = %server.uuid, "Hytale Auth: no game download for {patchline}: {err}");
             None
@@ -368,6 +377,7 @@ fn parse_wings_view(value: &serde_json::Value) -> Option<WingsView> {
             version,
             sha256,
             url: Secret::new(url),
+            cache: text(CACHE_URL_ENV).map(Secret::new),
         }),
         _ => None,
     };
@@ -439,6 +449,7 @@ mod tests {
                 version: "0.7.7".into(),
                 sha256: "ab".repeat(32),
                 url: Secret::new("https://assets.example/builds/release/0.7.7.zip?sig=1"),
+                cache: None,
             }),
         }
         .apply(&mut environment);
@@ -448,6 +459,25 @@ mod tests {
         );
         assert_eq!(environment[DOWNLOAD_VERSION_ENV], "0.7.7");
         assert_eq!(environment[DOWNLOAD_PATCHLINE_ENV], "release");
+        assert!(!environment.contains_key(CACHE_URL_ENV));
+
+        Plan {
+            tokens: None,
+            download: Some(GameDownload {
+                patchline: "release".into(),
+                version: "0.7.7".into(),
+                sha256: "ab".repeat(32),
+                url: Secret::new("https://assets.example/builds/release/0.7.7.zip?sig=1"),
+                cache: Some(Secret::new(
+                    "https://node.example:8080/download/file?token=t",
+                )),
+            }),
+        }
+        .apply(&mut environment);
+        assert_eq!(
+            environment[CACHE_URL_ENV],
+            "https://node.example:8080/download/file?token=t"
+        );
     }
 
     #[test]
@@ -463,6 +493,7 @@ mod tests {
                 DOWNLOAD_VERSION_ENV: "0.7.7",
                 DOWNLOAD_SHA256_ENV: "ab",
                 DOWNLOAD_PATCHLINE_ENV: "release",
+                CACHE_URL_ENV: "https://node.example:8080/download/file?token=t",
             }},
         });
         let view = parse_wings_view(&starting).unwrap();
@@ -473,6 +504,11 @@ mod tests {
         let download = view.plan.download.unwrap();
         assert_eq!(download.url.expose(), "https://assets.example/x.zip?sig=1");
         assert_eq!(download.version, "0.7.7");
+        // a sync during the boot passes the start's cache link on unchanged
+        assert_eq!(
+            download.cache.unwrap().expose(),
+            "https://node.example:8080/download/file?token=t"
+        );
 
         let running = serde_json::json!({ "state": "running", "configuration": {} });
         let view = parse_wings_view(&running).unwrap();
@@ -483,6 +519,7 @@ mod tests {
         let half = serde_json::json!({ "state": "running", "configuration": { "environment": {
             SESSION_ENV: "x",
             DOWNLOAD_URL_ENV: "https://assets.example/x.zip",
+            CACHE_URL_ENV: "https://node.example:8080/download/file?token=t",
         } } });
         let view = parse_wings_view(&half).unwrap();
         assert!(view.plan.tokens.is_none());

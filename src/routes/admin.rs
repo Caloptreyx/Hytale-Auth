@@ -1,11 +1,17 @@
-//! Admin API, mounted at `/api/admin/extensions/dev.caloptreyx.hytaleauth`: the settings and the
-//! host account. Reading needs `extensions.read`, changing `extensions.manage`.
+//! Admin API, mounted at `/api/admin/extensions/dev.caloptreyx.hytaleauth`: the settings, the
+//! host account and the nodes' build caches. Reading needs `extensions.read`, changing
+//! `extensions.manage`.
 use super::link::{self, ProfileChoice};
 use crate::{
     accounts::{Owner, PollResult},
+    cache,
     settings::{self, Settings},
 };
-use axum::routing::{get, post, put};
+use axum::{
+    extract::Path,
+    http::StatusCode,
+    routing::{delete, get, post, put},
+};
 use serde_json::json;
 use shared::{
     GetState, Payload, State,
@@ -119,6 +125,36 @@ async fn unlink(
     Ok(response)
 }
 
+async fn caches(state: GetState, permissions: GetPermissionManager) -> ApiResponseResult {
+    permissions.has_admin_permission(READ)?;
+    ApiResponse::new_serialized(json!({
+        "enabled": settings::load(&state).await?.build_cache,
+        "nodes": cache::overview(&state.database).await?,
+    }))
+    .ok()
+}
+
+async fn clear_cache(
+    state: GetState,
+    permissions: GetPermissionManager,
+    activity_logger: GetAdminActivityLogger,
+    Path(node): Path<uuid::Uuid>,
+) -> ApiResponseResult {
+    permissions.has_admin_permission(MANAGE)?;
+    if !cache::clear(&state, node).await? {
+        return ApiResponse::error("this node has no build cache")
+            .with_status(StatusCode::NOT_FOUND)
+            .ok();
+    }
+    activity_logger
+        .log(
+            "extensions:hytale-auth:cache.clear",
+            json!({ "node": node }),
+        )
+        .await;
+    ApiResponse::new_serialized(json!({})).ok()
+}
+
 pub fn router(state: &State) -> OpenApiRouter<State> {
     OpenApiRouter::new()
         .route("/settings", get(get_settings).put(put_settings))
@@ -127,5 +163,7 @@ pub fn router(state: &State) -> OpenApiRouter<State> {
         .route("/host/link/poll", post(poll_link))
         .route("/host/profile", put(select_profile))
         .route("/host/profiles", post(reload_profiles))
+        .route("/cache", get(caches))
+        .route("/cache/{node}", delete(clear_cache))
         .with_state(state.clone())
 }

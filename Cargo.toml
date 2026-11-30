@@ -22,3 +22,4 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 utoipa-axum = { workspace = true }
 uuid = { workspace = true }
+wings-api = { workspace = true }

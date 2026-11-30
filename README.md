@@ -134,6 +134,40 @@ If anything fails (Hytale unreachable, the login expired, the session limit reac
 starts anyway, without tokens. The error is shown on the console card, the server's settings card
 and the account, and the console helper takes over.
 
+### Build cache
+
+Each node keeps the current Hytale builds, so only the first server on a node downloads a new
+version from Hytale; the others install it from their node. Nothing to set up: no mount, no node
+software, no Wings configuration change.
+
+- **Fill.** A start whose build the node does not have downloads it from Hytale as before, and the
+  panel has Wings fetch the same zip into the node's cache in the background (Wings' remote
+  download, `files/pull`). The panel checks the zip's SHA-256 against Hytale's manifest and keeps
+  one build per patchline, deleting the older one.
+- **Use.** Later starts on that node also get `HYTALE_CACHE_URL`: a Wings download link to the
+  cached zip, signed by the panel like the file manager's downloads, for that one file, one
+  download, within the hour. The Caloptreyx image fetches it first and checks it against
+  `HYTALE_DOWNLOAD_SHA256`, which comes from Hytale's manifest through the panel, never from the
+  node. If the link does not work (the node's address is unreachable from containers, for
+  example) or the zip does not match, the image downloads from Hytale as before and says so in
+  the console. Other images ignore the variable.
+- **Check.** Cached builds are hashed again once a day (background task `hytale-auth-cache`); one
+  that no longer matches is deleted and fetched again by the next start that needs it.
+
+Where the files live: Wings binds a host directory into a container only when the node's
+`allowed_mounts` (off limits to the panel) covers it, so the cache is not a mount. It is the files
+of a **Hytale build cache** server the extension creates on each node the first time it needs one:
+owned by the oldest admin account, suspended, never started, no allocation, no resource limits,
+labelled `dev.caloptreyx.hytaleauth=build-cache`. Users cannot see or write it, so one tenant cannot
+spoil another's install; admins see it in the server list. Deleting it, or **Clear** on the
+extension's page, clears that node's cache.
+
+The extension's page lists every node's cache: patchline, version, size, when it was cached, and
+whether it is ready, downloading or failed (with the error). Turning **Cache the game files on each
+node** off stops new fills and links; existing caches stay until cleared. Nodes whose Wings has
+remote downloads disabled (`api.disable_remote_download`) show the fill as failed and keep
+downloading from Hytale.
+
 ### What is stored, and how
 
 | Data | Where | How |
@@ -143,6 +177,7 @@ and the account, and the console helper takes over.
 | Selected and available game profiles, status, last error | `dev_caloptreyx_hytaleauth_accounts` | plain |
 | Automatic login switch, last start result (profile, time, error) | `dev_caloptreyx_hytaleauth_servers` | plain |
 | Session token of the session a server's start got, and its SHA-256 digest | `dev_caloptreyx_hytaleauth_servers` | token encrypted like the refresh token, kept only to end the session; both cleared when it is ended |
+| Per node: its cache server, and per patchline the cached build (version, SHA-256 from Hytale's manifest, size, state, times) | `dev_caloptreyx_hytaleauth_cache_servers`, `dev_caloptreyx_hytaleauth_cache_builds` | plain; the zips themselves are files of the node's cache server |
 
 Tokens and device codes are never sent to the browser and never logged. The only tokens that leave
 the panel are a server's game session tokens, in that server's container environment (see
@@ -206,9 +241,9 @@ off and let users link their own accounts, so each server only ever holds its ow
 
 ### Settings and permissions
 
-- Admin page: **Use the host account** and **Let users link their own account** (both on by
-  default). Reading needs `extensions.read`, changing and linking the host account
-  `extensions.manage`.
+- Admin page: **Use the host account**, **Let users link their own account** and **Cache the game
+  files on each node** (all on by default). Reading needs `extensions.read`; changing, linking the
+  host account and clearing a node's cache need `extensions.manage`.
 - Server permission `hytale-auth.manage`: turn the automatic login of a server on or off. Owners
   always have it, so a server owner can switch it off and sign in with `/auth login device` in the
   console instead (the console helper does that), for example to sign in with their own account.
@@ -223,6 +258,7 @@ off and let users link their own accounts, so each server only ever holds its ow
 | `GET/DELETE …/host`, `POST/DELETE …/host/link`, `POST …/host/link/poll`, `PUT …/host/profile`, `POST …/host/profiles` | host account: show, unlink, start or cancel a login, poll it, select a profile, reload profiles |
 | the same under `/api/client/hytale-auth/account` | the user's own account |
 | `GET /api/client/servers/{server}/hytale-auth/status`, `PUT …/automatic` | a server's login status and switch |
+| `GET /api/admin/extensions/dev.caloptreyx.hytaleauth/cache`, `DELETE …/cache/{node}` | the nodes' build caches; clear one (deletes its cache server) |
 
 ## Development
 

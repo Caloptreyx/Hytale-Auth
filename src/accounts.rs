@@ -711,6 +711,7 @@ mod tests {
     const BOTH: Settings = Settings {
         host_account: true,
         user_accounts: true,
+        build_cache: true,
     };
 
     #[test]

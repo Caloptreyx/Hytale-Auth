@@ -15,12 +15,13 @@ import { useAdminCan } from '@/plugins/usePermissions.ts';
 import { useToast } from '@/providers/ToastProvider.tsx';
 import { getSettings, hostAccount, PACKAGE, type Settings, updateSettings } from '../api.ts';
 import AccountLinker from '../components/AccountLinker.tsx';
+import BuildCacheCard, { cacheKey } from '../components/BuildCacheCard.tsx';
 import { useExtTranslations } from '../translations.ts';
 
 const settingsKey = [PACKAGE, 'settings'] as const;
 const hostKey = [PACKAGE, 'host'] as const;
 
-/** The extension's admin page: the host account and the settings. */
+/** The extension's admin page: the host account, the settings and the nodes' build caches. */
 export default function SettingsPage() {
   const { t } = useExtTranslations();
   const canManage = useAdminCan('extensions.manage');
@@ -36,6 +37,7 @@ export default function SettingsPage() {
         </Stack>
       </TitleCard>
       <SettingsCard canManage={canManage} />
+      <BuildCacheCard canManage={canManage} />
     </Stack>
   );
 }
@@ -59,6 +61,7 @@ function SettingsCard({ canManage }: { canManage: boolean }) {
       const saved = await updateSettings(form);
       setForm(saved);
       queryClient.setQueryData(settingsKey, saved);
+      queryClient.invalidateQueries({ queryKey: cacheKey });
       addToast(t('settings.saved', {}), 'success');
     } catch (error) {
       addToast(httpErrorToHuman(error), 'error');
@@ -89,6 +92,13 @@ function SettingsCard({ canManage }: { canManage: boolean }) {
             description={t('settings.userAccountsDescription', {})}
             checked={form.user_accounts}
             onChange={(event) => setForm({ ...form, user_accounts: event.currentTarget.checked })}
+            disabled={!canManage}
+          />
+          <Switch
+            label={t('settings.buildCache', {})}
+            description={t('settings.buildCacheDescription', {})}
+            checked={form.build_cache}
+            onChange={(event) => setForm({ ...form, build_cache: event.currentTarget.checked })}
             disabled={!canManage}
           />
           {canManage ? (

@@ -11,6 +11,7 @@ use shared::{
 use std::{sync::Arc, time::Duration};
 
 mod accounts;
+mod cache;
 mod hytale;
 mod inject;
 mod rotation;
@@ -126,6 +127,11 @@ impl Extension for ExtensionStruct {
         builder
             .add_task("hytale-auth-sessions", |state| async move {
                 sessions::sweep(&state).await
+            })
+            .await;
+        builder
+            .add_task("hytale-auth-cache", |state| async move {
+                cache::verify(&state).await
             })
             .await;
         builder
