@@ -1,0 +1,54 @@
+# Builds docker/ and publishes it as ghcr.io/caloptreyx/hytale-auth, the image the bundled eggs use.
+# main: `latest`; release tags vX.Y.Z: `X.Y.Z` and `X.Y`; other branches: the branch name, for testing.
+name: Image
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths:
+      - docker/**
+      - .github/workflows/image.yml
+  workflow_dispatch:
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: Build and push ghcr.io/caloptreyx/hytale-auth
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/caloptreyx/hytale-auth
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch,enable=${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./docker
+          platforms: linux/amd64
+          pull: true
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

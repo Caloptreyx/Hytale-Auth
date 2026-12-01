@@ -1,36 +1,38 @@
 {
-    "_comment": "Hytale Auth egg for Calagopus (PTDL_v2 export format)",
+    "_comment": "Hytale Auth egg for Calagopus and Pterodactyl (PTDL_v2). egg-hytale.yml is the same egg in the Calagopus format.",
     "meta": {
         "version": "PTDL_v2",
         "update_url": null
     },
-    "exported_at": "2026-11-30T00:00:00+00:00",
+    "exported_at": "2026-12-01T00:00:00+00:00",
     "name": "Hytale",
     "author": "thexylo@pm.me",
-    "description": "Set out on an adventure built for both creation and play. Hytale blends the freedom of a sandbox with the momentum of an RPG: explore a procedurally generated world full of dungeons, secrets, and a variety of creatures, then shape it block by block.",
-    "features": ["hytale"],
+    "description": "Official Hytale server for panels with the Hytale Auth extension. The server files are downloaded and kept up to date on start, and the server signs in with the Hytale account linked in the panel, so it needs no console login.",
+    "features": [
+        "hytale"
+    ],
     "docker_images": {
         "Hytale": "ghcr.io/caloptreyx/hytale-auth:latest"
     },
     "file_denylist": [],
-    "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -XX:AOTCache=Server/HytaleServer.aot -jar Server/HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:{{SERVER_PORT}}",
+    "startup": "java -Xms128M -XX:MaxRAMPercentage=95.0 $( [ -f Server/HytaleServer.aot ] && printf %s -XX:AOTCache=Server/HytaleServer.aot ) -jar Server/HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:{{SERVER_PORT}}",
     "config": {
         "files": "{}",
-        "startup": "{\r\n    \"done\": \"Hytale Server Booted!\"\r\n}",
+        "startup": "{\"done\": \"Hytale Server Booted!\"}",
         "logs": "{}",
-        "stop": "stop"
+        "stop": "/stop"
     },
     "scripts": {
         "installation": {
-            "script": "# Server is automatically installed/updated in the entrypoint",
-            "container": "alpine:3.20",
-            "entrypoint": "ash"
+            "script": "#!/bin/bash\n# Hytale Auth server installation script\n#\n# Installs the official Hytale downloader. The image (ghcr.io/caloptreyx/hytale-auth) downloads\n# the server with it on every start, using the Hytale account linked in the panel.\n\nDOWNLOADER_URL=\"https://downloader.hytale.com/hytale-downloader.zip\"\n\nfail() {\n    echo -e \"\\n[ERROR] $1\\n\"\n    if [[ -n \"${INSTALL_STATUS_FILE}\" ]]; then\n        echo \"$1\" > \"${INSTALL_STATUS_FILE}\"\n    fi\n    exit 1\n}\n\nmkdir -p /mnt/server\ncd /mnt/server || fail \"cannot enter /mnt/server\"\n\ncurl -fsSL --retry 3 -o /tmp/hytale-downloader.zip \"${DOWNLOADER_URL}\" || fail \"could not download the Hytale downloader\"\nmkdir -p hytale-downloader\nunzip -q -o /tmp/hytale-downloader.zip hytale-downloader-linux-amd64 -d hytale-downloader \\\n    || fail \"the Hytale downloader archive has no Linux build\"\nmv -f hytale-downloader/hytale-downloader-linux-amd64 hytale-downloader/hytale-downloader-linux\nchmod +x hytale-downloader/hytale-downloader-linux\nrm -f /tmp/hytale-downloader.zip\necho \"Hytale downloader $(./hytale-downloader/hytale-downloader-linux -version) installed. Start the server to download the game.\"\n",
+            "container": "ghcr.io/caloptreyx/installers:debian",
+            "entrypoint": "bash"
         }
     },
     "variables": [
         {
-            "name": "Run Downloader",
-            "description": "Download the latest version of the patchline before starting the server",
+            "name": "Update On Start",
+            "description": "Install the server, or update it to the newest build of the patchline, on every start. (1 = on, 0 = off)",
             "env_variable": "RUN_DOWNLOADER",
             "default_value": "1",
             "user_viewable": true,
@@ -39,8 +41,8 @@
             "field_type": "text"
         },
         {
-            "name": "Automatic Authentication",
-            "description": "Disable this and authenticate your server yourself if you need your server to be discoverable",
+            "name": "Sign In Automatically",
+            "description": "Sign the server in with the Hytale account linked in the panel. Turn it off to sign in yourself with /auth login device. (1 = on, 0 = off)",
             "env_variable": "AUTO_AUTH",
             "default_value": "1",
             "user_viewable": true,
@@ -49,8 +51,8 @@
             "field_type": "text"
         },
         {
-            "name": "Patchline / Branch",
-            "description": "Patchline used by the downloader if \"Run Downloader\" is on",
+            "name": "Patchline",
+            "description": "release for the stable server, pre-release for the pre-release version.",
             "env_variable": "BRANCH",
             "default_value": "release",
             "user_viewable": true,

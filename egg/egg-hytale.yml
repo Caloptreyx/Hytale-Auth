@@ -1,17 +1,22 @@
 name: Hytale
 author: thexylo@pm.me
 description: >-
-  Set out on an adventure built for both creation and play. Hytale blends the freedom of a sandbox
-  with the momentum of an RPG: explore a procedurally generated world full of dungeons, secrets,
-  and a variety of creatures, then shape it block by block.
+  Official Hytale server for panels with the Hytale Auth extension. The server files are downloaded
+  and kept up to date on start, and the server signs in with the Hytale account linked in the panel,
+  so it needs no console login.
 features:
+  # The extension passes the linked account's token only to eggs with this feature. Keep it on eggs
+  # that use ghcr.io/caloptreyx/hytale-auth only.
   - hytale
 docker_images:
   Hytale: ghcr.io/caloptreyx/hytale-auth:latest
 file_denylist: []
 startup_commands:
+  # The image installs or updates the server and signs it in before this runs. Java may use up to
+  # 95% of the server's memory limit.
   Default: >-
-    java -Xms128M -Xmx{{SERVER_MEMORY}}M -XX:AOTCache=Server/HytaleServer.aot
+    java -Xms128M -XX:MaxRAMPercentage=95.0
+    $( [ -f Server/HytaleServer.aot ] && printf %s -XX:AOTCache=Server/HytaleServer.aot )
     -jar Server/HytaleServer.jar --assets Assets.zip --bind 0.0.0.0:{{SERVER_PORT}}
 force_outgoing_ip: false
 separate_port: false
@@ -23,16 +28,42 @@ config:
     strip_ansi: false
   stop:
     type: command
-    value: stop
+    value: /stop
 scripts:
   installation:
-    container: alpine:3.20
-    entrypoint: ash
+    container: ghcr.io/caloptreyx/installers:debian
+    entrypoint: bash
     content: |
-      # Server is automatically installed/updated in the entrypoint
+      #!/bin/bash
+      # Hytale Auth server installation script
+      #
+      # Installs the official Hytale downloader. The image (ghcr.io/caloptreyx/hytale-auth) downloads
+      # the server with it on every start, using the Hytale account linked in the panel.
+
+      DOWNLOADER_URL="https://downloader.hytale.com/hytale-downloader.zip"
+
+      fail() {
+          echo -e "\n[ERROR] $1\n"
+          if [[ -n "${INSTALL_STATUS_FILE}" ]]; then
+              echo "$1" > "${INSTALL_STATUS_FILE}"
+          fi
+          exit 1
+      }
+
+      mkdir -p /mnt/server
+      cd /mnt/server || fail "cannot enter /mnt/server"
+
+      curl -fsSL --retry 3 -o /tmp/hytale-downloader.zip "${DOWNLOADER_URL}" || fail "could not download the Hytale downloader"
+      mkdir -p hytale-downloader
+      unzip -q -o /tmp/hytale-downloader.zip hytale-downloader-linux-amd64 -d hytale-downloader \
+          || fail "the Hytale downloader archive has no Linux build"
+      mv -f hytale-downloader/hytale-downloader-linux-amd64 hytale-downloader/hytale-downloader-linux
+      chmod +x hytale-downloader/hytale-downloader-linux
+      rm -f /tmp/hytale-downloader.zip
+      echo "Hytale downloader $(./hytale-downloader/hytale-downloader-linux -version) installed. Start the server to download the game."
 variables:
-  - name: Run Downloader
-    description: Download the latest version of the patchline before starting the server
+  - name: Update On Start
+    description: Install the server, or update it to the newest build of the patchline, on every start. (1 = on, 0 = off)
     order: 1
     env_variable: RUN_DOWNLOADER
     default_value: "1"
@@ -41,8 +72,10 @@ variables:
     rules:
       - required
       - boolean
-  - name: Automatic Authentication
-    description: Disable this and authenticate your server yourself if you need your server to be discoverable
+  - name: Sign In Automatically
+    description: >-
+      Sign the server in with the Hytale account linked in the panel. Turn it off to sign in yourself
+      with /auth login device. (1 = on, 0 = off)
     order: 2
     env_variable: AUTO_AUTH
     default_value: "1"
@@ -51,8 +84,8 @@ variables:
     rules:
       - required
       - boolean
-  - name: Patchline / Branch
-    description: Patchline used by the downloader if "Run Downloader" is on
+  - name: Patchline
+    description: release for the stable server, pre-release for the pre-release version.
     order: 3
     env_variable: BRANCH
     default_value: release
