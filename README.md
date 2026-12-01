@@ -23,9 +23,12 @@ Package name: `dev.caloptreyx.hytaleauth` · Requires panel `>=1.2.10`
 3. When Wings loads a server whose egg has the `hytale` feature, the extension adds the access token as
    `HYTALE_TOKEN` and the profile UUID as `HYTALE_PROFILE` to the server's environment.
 4. The image `ghcr.io/caloptreyx/hytale-auth` (built from `docker/`) uses them at start, before any
-   server code runs: the Hytale downloader installs or updates the server with the token (no console
-   login), and a game session is created at `sessions.hytale.com`. The server gets only the session
-   (`HYTALE_SERVER_SESSION_TOKEN`, `HYTALE_SERVER_IDENTITY_TOKEN`) and boots signed in.
+   server code runs. With the token it looks up the patchline's current build at Hytale (the same
+   lookup the Hytale downloader does), downloads it, checks its SHA-256 and installs it, so no console
+   login is needed. It then creates a game session at `sessions.hytale.com`. The server gets only the
+   session (`HYTALE_SERVER_SESSION_TOKEN`, `HYTALE_SERVER_IDENTITY_TOKEN`) and boots signed in.
+   Without a linked account the official downloader installs the server and asks for its own login in
+   the console once; the server then starts signed out.
 
 The egg's **Update On Start**, **Sign In Automatically** and **Patchline** variables switch the download,
 the automatic sign-in and the patchline.
@@ -35,8 +38,8 @@ the automatic sign-in and the patchline.
 - The account token stays out of the server process. The entrypoint unsets `HYTALE_TOKEN` and
   `HYTALE_PROFILE`, then `exec`s Java, which replaces the shell and its environment. The image runs the
   entrypoint as PID 1 without an init process, so no process keeps the environment the container
-  started with. The downloader gets the token through a temporary file that is deleted before the
-  server starts, and `curl` reads it from stdin, not from its command line.
+  started with. `curl` reads the token from stdin, never from its command line, and nothing writes it
+  to disk.
 - The session and identity tokens do reach the server (Hytale's server reads them from its
   environment), so plugins can read them while the server runs. They sign in that one server only and
   are not the account token.

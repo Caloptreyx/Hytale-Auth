@@ -37,8 +37,9 @@ scripts:
       #!/bin/bash
       # Hytale Auth server installation script
       #
-      # Installs the official Hytale downloader. The image (ghcr.io/caloptreyx/hytale-auth) downloads
-      # the server with it on every start, using the Hytale account linked in the panel.
+      # Installs the official Hytale downloader. On start the image (ghcr.io/caloptreyx/hytale-auth)
+      # downloads the server with the Hytale account linked in the panel, or with this downloader and
+      # its own console login when no account is linked.
 
       DOWNLOADER_URL="https://downloader.hytale.com/hytale-downloader.zip"
 
@@ -60,7 +61,7 @@ scripts:
       mv -f hytale-downloader/hytale-downloader-linux-amd64 hytale-downloader/hytale-downloader-linux
       chmod +x hytale-downloader/hytale-downloader-linux
       rm -f /tmp/hytale-downloader.zip
-      echo "Hytale downloader $(./hytale-downloader/hytale-downloader-linux -version) installed. Start the server to download the game."
+      echo "Hytale downloader $(./hytale-downloader/hytale-downloader-linux -version) installed. Start the server to download the game files."
 variables:
   - name: Update On Start
     description: Install the server, or update it to the newest build of the patchline, on every start. (1 = on, 0 = off)
